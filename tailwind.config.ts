@@ -56,6 +56,20 @@ export default {
         sm: "calc(var(--radius) - 4px)",
       },
       keyframes: {
+        // Mesmo anel do "response-highlight". Em <tr> o box-shadow não é
+        // confiável, então o anel é desenhado com outline (offset negativo).
+        "row-highlight": {
+          "0%": { outlineColor: "hsl(var(--primary) / 0)", backgroundColor: "hsl(var(--primary) / 0)" },
+          "10%": { outlineColor: "hsl(var(--primary) / 0.55)", backgroundColor: "hsl(var(--primary) / 0.05)" },
+          "75%": { outlineColor: "hsl(var(--primary) / 0.35)", backgroundColor: "hsl(var(--primary) / 0.05)" },
+          "100%": { outlineColor: "hsl(var(--primary) / 0)", backgroundColor: "hsl(var(--primary) / 0)" },
+        },
+        "response-highlight": {
+          "0%": { boxShadow: "0 0 0 0 hsl(var(--primary) / 0)" },
+          "15%": { boxShadow: "0 0 0 3px hsl(var(--primary) / 0.55)" },
+          "70%": { boxShadow: "0 0 0 3px hsl(var(--primary) / 0.35)" },
+          "100%": { boxShadow: "0 0 0 0 hsl(var(--primary) / 0)" },
+        },
         "accordion-down": {
           from: { height: "0" },
           to: { height: "var(--radix-accordion-content-height)" },
@@ -66,6 +80,8 @@ export default {
         },
       },
       animation: {
+        "row-highlight": "row-highlight 4s ease-out 1 both",
+        "response-highlight": "response-highlight 2.4s ease-out 1 both",
         "accordion-down": "accordion-down 0.2s ease-out",
         "accordion-up": "accordion-up 0.2s ease-out",
       },

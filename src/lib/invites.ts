@@ -25,12 +25,15 @@ export async function getActiveForm(branch: PatientBranch) {
  */
 export async function createInviteForPatient(patientId: string) {
   const [patient] = await db
-    .select({ branch: patients.branch })
+    .select({ branch: patients.branch, isActive: patients.isActive })
     .from(patients)
     .where(eq(patients.id, patientId))
     .limit(1);
 
   if (!patient) throw new Error("Paciente não encontrado.");
+  if (!patient.isActive) {
+    throw new Error("Paciente inativo. Reative-o antes de gerar um novo link.");
+  }
 
   const form = await getActiveForm(patient.branch);
   if (!form) {
@@ -62,6 +65,19 @@ export async function createInviteForPatient(patientId: string) {
     .returning();
 
   return invite;
+}
+
+/** Expira os convites abertos do paciente, pausando o ciclo atual. */
+export async function expireOpenInvites(patientId: string) {
+  await db
+    .update(invites)
+    .set({ status: "expired" })
+    .where(
+      and(
+        eq(invites.patientId, patientId),
+        inArray(invites.status, ["pending", "sent"])
+      )
+    );
 }
 
 /** Marca um convite como enviado (registra sent_at). */

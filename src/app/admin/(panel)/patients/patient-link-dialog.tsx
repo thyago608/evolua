@@ -1,11 +1,8 @@
 "use client";
 
-import { Link2 } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
   Dialog,
-  DialogTrigger,
   DialogContent,
   DialogHeader,
   DialogTitle,
@@ -28,6 +25,8 @@ export interface PatientLinkDialogProps {
   } | null;
   lastInviteCompleted: boolean;
   surveyUrl: string | null;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
 }
 
 export function PatientLinkDialog({
@@ -36,15 +35,11 @@ export function PatientLinkDialog({
   activeInvite,
   lastInviteCompleted,
   surveyUrl,
+  open,
+  onOpenChange,
 }: PatientLinkDialogProps) {
   return (
-    <Dialog>
-      <DialogTrigger asChild>
-        <Button type="button" variant="outline" size="sm">
-          <Link2 className="h-4 w-4" />
-          Link
-        </Button>
-      </DialogTrigger>
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Link da pesquisa</DialogTitle>

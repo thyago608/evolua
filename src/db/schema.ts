@@ -53,6 +53,10 @@ export const patients = pgTable("patients", {
   planName: text("plan_name"),
   planStatus: text("plan_status"),
   phone: text("phone"), // E.164, ex: +5511999999999 — opcional por hora (campo removido do cadastro)
+  // Paciente inativo tem os ciclos pausados: nenhum link novo é gerado e os
+  // convites abertos são expirados até ele ser reativado.
+  isActive: boolean("is_active").notNull().default(true),
+  inactivatedAt: timestamp("inactivated_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
     .defaultNow(),

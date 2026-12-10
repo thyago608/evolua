@@ -26,38 +26,12 @@ export function CopyField({ value }: { value: string }) {
         }}
       >
         {copied ? (
-          <Check className="h-4 w-4 text-emerald-600" />
+          <Check className="h-4 w-4 text-emerald-600 animate-in zoom-in-50 spin-in-12 duration-200" />
         ) : (
-          <Copy className="h-4 w-4" />
+          <Copy className="h-4 w-4 animate-in fade-in zoom-in-75 duration-200" />
         )}
       </Button>
     </div>
-  );
-}
-
-/** Copia um link sem precisar abrir o diálogo de detalhes. */
-export function CopyLinkButton({ value }: { value: string }) {
-  const [copied, setCopied] = useState(false);
-
-  return (
-    <Button
-      type="button"
-      variant="outline"
-      size="sm"
-      title="Copiar link da pesquisa"
-      onClick={async () => {
-        try {
-          await navigator.clipboard.writeText(value);
-          setCopied(true);
-          setTimeout(() => setCopied(false), 1500);
-        } catch {
-          /* ignore */
-        }
-      }}
-    >
-      {copied ? <Check className="h-4 w-4 text-emerald-600" /> : <Copy className="h-4 w-4" />}
-      {copied ? "Copiado" : "Copiar"}
-    </Button>
   );
 }
 

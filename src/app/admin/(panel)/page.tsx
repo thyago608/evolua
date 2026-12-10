@@ -22,10 +22,10 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { UserPlus, AlertTriangle } from "lucide-react";
-import { PatientLinkDialog } from "./patients/patient-link-dialog";
-import { DeletePatientDialog } from "./patients/delete-patient-dialog";
-import { CopyLinkButton } from "./patients/[id]/link-actions";
+import { PatientActionsMenu } from "./patients/patient-actions-menu";
+import { CopyProfileLinkButton } from "./copy-profile-link-button";
 import { PatientSearchControls } from "./patient-search-controls";
+import { PatientRow } from "./patient-row";
 import {
   PATIENT_BRANCHES,
   PATIENT_BRANCH_LABEL,
@@ -42,12 +42,14 @@ type PatientRow = {
   branch: PatientBranch;
   createdAt: Date;
   latestInviteStatus: string | null;
-  latestDueAt: Date | null;
+  lastResponseAt: Date | null;
+  latestResponseId: string | null;
   responseCount: number;
   unseenCount: number;
   needsResend: boolean;
   activeInvite: { id: string; status: "pending" | "sent"; dueAt: Date } | null;
   surveyUrl: string | null;
+  isActive: boolean;
 };
 
 async function getDashboardData(
@@ -98,8 +100,16 @@ async function getDashboardData(
 
   const respCount = new Map<string, number>();
   const unseenCount = new Map<string, number>();
+  const lastResponseAt = new Map<string, Date>();
+  const latestResponseId = new Map<string, string>();
   for (const r of allResponses) {
     respCount.set(r.patientId, (respCount.get(r.patientId) ?? 0) + 1);
+    const submittedAt = new Date(r.submittedAt);
+    const previous = lastResponseAt.get(r.patientId);
+    if (!previous || submittedAt > previous) {
+      lastResponseAt.set(r.patientId, submittedAt);
+      latestResponseId.set(r.patientId, r.id);
+    }
     if (!r.seen) {
       unseenCount.set(r.patientId, (unseenCount.get(r.patientId) ?? 0) + 1);
     }
@@ -108,6 +118,7 @@ async function getDashboardData(
   const rows: PatientRow[] = allPatients.map((p) => {
     const inv = latestInviteByPatientBranch.get(`${p.id}:${p.branch}`) ?? null;
     const needsResend =
+      p.isActive &&
       !!inv &&
       inv.status === "completed" &&
       inv.dueAt !== null &&
@@ -127,12 +138,14 @@ async function getDashboardData(
       branch: p.branch,
       createdAt: p.createdAt,
       latestInviteStatus: inv?.status ?? null,
-      latestDueAt: inv?.dueAt ? new Date(inv.dueAt) : null,
+      lastResponseAt: lastResponseAt.get(p.id) ?? null,
+      latestResponseId: latestResponseId.get(p.id) ?? null,
       responseCount: respCount.get(p.id) ?? 0,
       unseenCount: unseenCount.get(p.id) ?? 0,
       needsResend,
       activeInvite,
       surveyUrl,
+      isActive: p.isActive,
     };
   });
 
@@ -150,6 +163,9 @@ async function getDashboardData(
 }
 
 function StatusBadge({ row }: { row: PatientRow }) {
+  if (!row.isActive) {
+    return <Badge variant="outline" className="border-dashed text-muted-foreground">Inativo</Badge>;
+  }
   if (row.needsResend) {
     return <Badge variant="warning">Reenvio pendente</Badge>;
   }
@@ -174,6 +190,7 @@ export default async function DashboardPage({
     page?: string | string[];
     branch?: string | string[];
     q?: string | string[];
+    novo?: string | string[];
   }>;
 }) {
   const params = await searchParams;
@@ -188,6 +205,7 @@ export default async function DashboardPage({
     : null;
   const rawSearch = Array.isArray(params.q) ? params.q[0] : params.q;
   const searchQuery = (rawSearch ?? "").trim().slice(0, 120);
+  const highlightedId = Array.isArray(params.novo) ? params.novo[0] : params.novo;
   const {
     rows,
     totalPatients,
@@ -280,21 +298,27 @@ export default async function DashboardPage({
                   <TableHead>Paciente</TableHead>
                   <TableHead>Ramo</TableHead>
                   <TableHead>Status</TableHead>
-                  <TableHead>Próximo ciclo</TableHead>
+                  <TableHead>Última resposta</TableHead>
                   <TableHead className="text-center">Respostas</TableHead>
                   <TableHead className="text-right">Ações</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {rows.map((row) => (
-                  <TableRow key={row.id}>
+                {rows.map((row, index) => (
+                  <PatientRow key={row.id} href={`/admin/patients/${row.id}`} index={index} highlighted={row.id === highlightedId} inactive={!row.isActive}>
                     <TableCell className="font-medium">
-                      <Link
-                        href={`/admin/patients/${row.id}`}
-                        className="hover:underline"
-                      >
-                        {row.name}
-                      </Link>
+                      <div className="flex items-center gap-1.5">
+                        <CopyProfileLinkButton
+                          patientId={row.id}
+                          latestResponseId={row.latestResponseId}
+                        />
+                        <Link
+                          href={`/admin/patients/${row.id}`}
+                          className="underline-offset-4 transition-colors hover:text-primary hover:underline"
+                        >
+                          {row.name}
+                        </Link>
+                      </div>
                     </TableCell>
                     <TableCell>
                       <Badge variant="secondary">
@@ -304,7 +328,7 @@ export default async function DashboardPage({
                     <TableCell>
                       <StatusBadge row={row} />
                     </TableCell>
-                    <TableCell>{formatDateBR(row.latestDueAt)}</TableCell>
+                    <TableCell>{formatDateBR(row.lastResponseAt)}</TableCell>
                     <TableCell className="text-center">
                       {row.responseCount}
                       {row.unseenCount > 0 && (
@@ -315,21 +339,17 @@ export default async function DashboardPage({
                     </TableCell>
                     <TableCell className="text-right">
                       <div className="flex items-center justify-end gap-1">
-                        <PatientLinkDialog
+                        <PatientActionsMenu
                           patientId={row.id}
                           patientName={row.name}
                           activeInvite={row.activeInvite}
                           lastInviteCompleted={row.latestInviteStatus === "completed"}
                           surveyUrl={row.surveyUrl}
-                        />
-                        {row.surveyUrl && <CopyLinkButton value={row.surveyUrl} />}
-                        <DeletePatientDialog
-                          patientId={row.id}
-                          patientName={row.name}
+                          isActive={row.isActive}
                         />
                       </div>
                     </TableCell>
-                  </TableRow>
+                  </PatientRow>
                 ))}
               </TableBody>
             </Table>
