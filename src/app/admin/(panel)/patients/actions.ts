@@ -2,79 +2,184 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { eq, ne, and, inArray } from "drizzle-orm";
+import { eq, ne, and } from "drizzle-orm";
 import { db } from "@/db";
-import { invites, patients } from "@/db/schema";
-import { patientSchema, patientDetailsSchema, onlyDigits } from "@/lib/validation";
-import { createInviteForPatient, markInviteSent } from "@/lib/invites";
+import { patients } from "@/db/schema";
+import {
+  patientSchema,
+  patientDetailsSchema,
+  onlyDigits,
+  type PatientInput,
+} from "@/lib/validation";
+import {
+  createInviteForPatient,
+  expireOpenInvites,
+  markInviteSent,
+} from "@/lib/invites";
 import { getSession } from "@/lib/auth";
 import type { PatientBranch } from "@/lib/patient-branches";
 
 export interface PatientFormState {
   error?: string;
   fieldErrors?: Record<string, string>;
+  reactivateHref?: string;
 }
 
-export async function createPatientAction(
-  _prev: PatientFormState,
-  formData: FormData
-): Promise<PatientFormState> {
-  const raw = {
+function readPatientForm(formData: FormData) {
+  return patientSchema.safeParse({
     cpf: String(formData.get("cpf") ?? ""),
     name: String(formData.get("name") ?? ""),
     birthDate: String(formData.get("birthDate") ?? ""),
     branch: String(formData.get("branch") ?? "acompanhamento"),
     planStartDate: String(formData.get("planStartDate") ?? ""),
     planEndDate: String(formData.get("planEndDate") ?? ""),
-  };
+  });
+}
 
-  const parsed = patientSchema.safeParse(raw);
-  if (!parsed.success) {
-    const fieldErrors: Record<string, string> = {};
-    for (const issue of parsed.error.issues) {
-      const key = issue.path[0];
-      if (typeof key === "string" && !fieldErrors[key]) {
-        fieldErrors[key] = issue.message;
-      }
+function toFieldErrors(issues: { path: (string | number)[]; message: string }[]) {
+  const fieldErrors: Record<string, string> = {};
+  for (const issue of issues) {
+    const key = issue.path[0];
+    if (typeof key === "string" && !fieldErrors[key]) {
+      fieldErrors[key] = issue.message;
     }
-    return { error: "Verifique os campos.", fieldErrors };
+  }
+  return fieldErrors;
+}
+
+function patientValues(data: PatientInput) {
+  const tracksPlan = data.branch === "acompanhamento";
+  return {
+    name: data.name,
+    birthDate: data.birthDate || null,
+    cpf: data.cpf ? onlyDigits(data.cpf) : null,
+    branch: data.branch,
+    planStartDate: tracksPlan ? data.planStartDate : null,
+    planEndDate: tracksPlan ? data.planEndDate : null,
+  };
+}
+
+async function findPatientByCpf(cpf: string, excludeId?: string) {
+  const [existing] = await db
+    .select({ id: patients.id, isActive: patients.isActive })
+    .from(patients)
+    .where(
+      excludeId
+        ? and(eq(patients.cpf, cpf), ne(patients.id, excludeId))
+        : eq(patients.cpf, cpf)
+    )
+    .limit(1);
+  return existing ?? null;
+}
+
+function cpfConflict(existing: { id: string; isActive: boolean }): PatientFormState {
+  if (!existing.isActive) {
+    return {
+      error: "Este CPF pertence a um paciente inativo. Reative-o em vez de cadastrar de novo.",
+      fieldErrors: { cpf: "CPF de um paciente inativo." },
+      reactivateHref: `/admin/patients/${existing.id}/reactivate`,
+    };
+  }
+  return {
+    error: "Já existe um paciente com este CPF.",
+    fieldErrors: { cpf: "CPF já cadastrado." },
+  };
+}
+
+export async function createPatientAction(
+  _prev: PatientFormState,
+  formData: FormData
+): Promise<PatientFormState> {
+  const parsed = readPatientForm(formData);
+  if (!parsed.success) {
+    return { error: "Verifique os campos.", fieldErrors: toFieldErrors(parsed.error.issues) };
   }
 
-  const cpf = parsed.data.cpf ? onlyDigits(parsed.data.cpf) : null;
+  const values = patientValues(parsed.data);
+  if (values.cpf) {
+    const existing = await findPatientByCpf(values.cpf);
+    if (existing) return cpfConflict(existing);
+  }
 
   let newId: string;
   try {
     const [created] = await db
       .insert(patients)
-      .values({
-        name: parsed.data.name,
-        birthDate: parsed.data.birthDate || null,
-        cpf,
-        branch: parsed.data.branch,
-        planStartDate:
-          parsed.data.branch === "acompanhamento"
-            ? parsed.data.planStartDate
-            : null,
-        planEndDate:
-          parsed.data.branch === "acompanhamento"
-            ? parsed.data.planEndDate
-            : null,
-      })
+      .values(values)
       .returning({ id: patients.id });
     newId = created.id;
-  } catch (e: unknown) {
-    const msg = e instanceof Error ? e.message : "";
-    if (msg.includes("unique") || msg.includes("duplicate")) {
-      return {
-        error: "Já existe um paciente com este CPF.",
-        fieldErrors: { cpf: "CPF já cadastrado." },
-      };
-    }
+  } catch {
     return { error: "Erro ao salvar paciente." };
   }
 
   revalidatePath("/admin");
-  redirect(`/admin/patients/${newId}`);
+  // Volta ao painel destacando a linha do paciente recém-criado.
+  redirect(`/admin?novo=${newId}`);
+}
+
+/** Reativa um paciente inativo, salvando os dados revisados no formulário. */
+export async function reactivatePatientAction(
+  _prev: PatientFormState,
+  formData: FormData
+): Promise<PatientFormState> {
+  const session = await getSession();
+  if (!session) return { error: "Sua sessão expirou. Entre novamente." };
+
+  const patientId = String(formData.get("patientId") ?? "");
+  if (!patientId) return { error: "Paciente inválido." };
+
+  const parsed = readPatientForm(formData);
+  if (!parsed.success) {
+    return { error: "Verifique os campos.", fieldErrors: toFieldErrors(parsed.error.issues) };
+  }
+
+  const values = patientValues(parsed.data);
+  if (values.cpf) {
+    const existing = await findPatientByCpf(values.cpf, patientId);
+    if (existing) return cpfConflict(existing);
+  }
+
+  const [updated] = await db
+    .update(patients)
+    .set({ ...values, isActive: true, inactivatedAt: null })
+    .where(eq(patients.id, patientId))
+    .returning({ id: patients.id });
+  if (!updated) return { error: "Paciente não encontrado." };
+
+  revalidatePath(`/admin/patients/${patientId}`);
+  revalidatePath("/admin");
+  redirect(`/admin/patients/${patientId}`);
+}
+
+export interface InactivatePatientState {
+  error?: string;
+  inactivatedAt?: number;
+}
+
+/** Inativa o paciente e pausa o ciclo, expirando os links abertos. */
+export async function inactivatePatientAction(
+  _prev: InactivatePatientState,
+  formData: FormData
+): Promise<InactivatePatientState> {
+  const session = await getSession();
+  if (!session) return { error: "Sua sessão expirou. Entre novamente." };
+
+  const patientId = String(formData.get("patientId") ?? "");
+  if (!patientId) return { error: "Paciente inválido." };
+
+  try {
+    await expireOpenInvites(patientId);
+    await db
+      .update(patients)
+      .set({ isActive: false, inactivatedAt: new Date() })
+      .where(eq(patients.id, patientId));
+  } catch {
+    return { error: "Não foi possível inativar o paciente." };
+  }
+
+  revalidatePath(`/admin/patients/${patientId}`);
+  revalidatePath("/admin");
+  return { inactivatedAt: Date.now() };
 }
 
 export interface PatientDetailsState {
@@ -204,15 +309,7 @@ export async function updatePatientBranchAction(
   if (!currentPatient) return { error: "Paciente não encontrado." };
 
   if (currentPatient.branch !== branch) {
-    await db
-      .update(invites)
-      .set({ status: "expired" })
-      .where(
-        and(
-          eq(invites.patientId, patientId),
-          inArray(invites.status, ["pending", "sent"])
-        )
-      );
+    await expireOpenInvites(patientId);
   }
 
   await db
@@ -233,6 +330,12 @@ export async function updatePatientBranchAction(
 export async function generateLinkAction(formData: FormData) {
   const patientId = String(formData.get("patientId") ?? "");
   if (!patientId) return;
+  const [patient] = await db
+    .select({ isActive: patients.isActive })
+    .from(patients)
+    .where(eq(patients.id, patientId))
+    .limit(1);
+  if (!patient?.isActive) return;
   await createInviteForPatient(patientId);
   revalidatePath(`/admin/patients/${patientId}`);
   revalidatePath("/admin");

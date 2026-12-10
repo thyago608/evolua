@@ -7,6 +7,7 @@ import { formatDateBR, formatDateTimeBR } from "@/lib/dates";
 import { formatCPF } from "@/lib/validation";
 import { buildSurveyUrl } from "@/lib/whatsapp";
 import type { StoredAnswer } from "@/lib/answers";
+import { responseAnchorId } from "@/lib/response-anchor";
 import { renderAnswerValue } from "@/lib/answers";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -218,7 +219,12 @@ export default async function PatientDetailPage({
                     (r.answers as unknown as StoredAnswer[]) ?? [];
                   const responseNumber = branchResponses.length - idx;
                   return (
-                    <Card key={r.id} className="overflow-hidden shadow-sm">
+                    <Card
+                      key={r.id}
+                      id={responseAnchorId(r.id)}
+                      className="scroll-mt-6 overflow-hidden shadow-sm transition-shadow duration-300 animate-in fade-in slide-in-from-bottom-2 fill-mode-both hover:shadow-md target:animate-response-highlight motion-reduce:animate-none"
+                      style={{ animationDelay: `${Math.min(idx * 60, 300)}ms` }}
+                    >
                       <div className="flex flex-wrap items-center justify-between gap-3 border-b bg-muted/40 px-4 py-3">
                         <div className="flex items-center gap-3">
                           <span className="flex size-7 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">
